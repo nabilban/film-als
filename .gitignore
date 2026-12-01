@@ -1,0 +1,7 @@
+.DS_Store
+data/ml-1m.zip
+data/ml-1m/
+__pycache__/
+*.py[cod]
+spark-warehouse/
+metastore_db/

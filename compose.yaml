@@ -1,0 +1,111 @@
+name: film-als
+
+x-hadoop: &hadoop
+  image: apache/hadoop:3.4.1
+  platform: linux/amd64
+  user: "0:0"
+  environment:
+    HADOOP_CONF_DIR: /etc/hadoop
+    HADOOP_HEAPSIZE_MAX: "256"
+  entrypoint: ["/bin/bash", "/opt/project/docker/hdfs-start.sh"]
+  volumes:
+    - ./conf/hadoop:/etc/hadoop:ro
+    - ./docker:/opt/project/docker:ro
+    - ./data:/data:ro
+  restart: unless-stopped
+
+x-spark: &spark
+  image: film-als-spark:3.5.6
+  build:
+    context: .
+    dockerfile: docker/spark.Dockerfile
+  platform: linux/amd64
+  user: "0:0"
+  entrypoint: ["/bin/bash"]
+  environment:
+    HADOOP_CONF_DIR: /etc/hadoop
+    HADOOP_USER_NAME: root
+    SPARK_CONF_DIR: /etc/spark
+    PYSPARK_PYTHON: python3
+  volumes:
+    - ./:/opt/project
+    - ./conf/hadoop:/etc/hadoop:ro
+    - ./conf/spark:/etc/spark:ro
+  working_dir: /opt/project
+  restart: unless-stopped
+
+services:
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command: ["namenode"]
+    ports:
+      - "127.0.0.1:9870:9870"
+    volumes:
+      - ./conf/hadoop:/etc/hadoop:ro
+      - ./docker:/opt/project/docker:ro
+      - ./data:/data:ro
+      - namenode-data:/hadoop/dfs/name
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/localhost/9000"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  datanode:
+    <<: *hadoop
+    hostname: datanode
+    command: ["datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:9864:9864"
+    volumes:
+      - ./conf/hadoop:/etc/hadoop:ro
+      - ./docker:/opt/project/docker:ro
+      - ./data:/data:ro
+      - datanode-data:/hadoop/dfs/data
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/localhost/9864"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  spark-master:
+    <<: *spark
+    hostname: spark-master
+    command: ["-c", "exec /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master --port 7077 --webui-port 8080"]
+    depends_on:
+      datanode:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/localhost/7077"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  spark-worker:
+    <<: *spark
+    hostname: spark-worker
+    command: ["-c", "exec /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker --cores 1 --memory 1g --webui-port 8081 spark://spark-master:7077"]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/localhost/8081"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  namenode-data:
+  datanode-data:
