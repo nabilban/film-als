@@ -24,6 +24,7 @@ x-spark: &spark
     HADOOP_USER_NAME: root
     SPARK_CONF_DIR: /etc/spark
     PYSPARK_PYTHON: python3
+    SPARK_SUBMIT_OPTS: "-Dlog4j.configurationFile=file:/etc/spark/log4j2.properties"
   volumes:
     - ./:/opt/project
     - ./conf/hadoop:/etc/hadoop:ro
@@ -105,6 +106,24 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  recommendation-api:
+    <<: *spark
+    hostname: recommendation-api
+    command:
+      - -c
+      - >-
+        exec /opt/spark/bin/spark-submit
+        --master spark://spark-master:7077
+        --conf spark.driver.host=recommendation-api
+        src/08_recommendation_api.py
+    depends_on:
+      spark-master:
+        condition: service_healthy
+      spark-worker:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8090:8090"
 
 volumes:
   namenode-data:
