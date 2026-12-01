@@ -16,9 +16,6 @@ x-hadoop: &hadoop
 
 x-spark: &spark
   image: film-als-spark:3.5.6
-  build:
-    context: .
-    dockerfile: docker/spark.Dockerfile
   platform: linux/amd64
   user: "0:0"
   entrypoint: ["/bin/bash"]
@@ -47,7 +44,7 @@ services:
       - ./data:/data:ro
       - namenode-data:/hadoop/dfs/name
     healthcheck:
-      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/localhost/9000"]
+      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/namenode/9000"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -76,6 +73,9 @@ services:
 
   spark-master:
     <<: *spark
+    build:
+      context: .
+      dockerfile: docker/spark.Dockerfile
     hostname: spark-master
     command: ["-c", "exec /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master --port 7077 --webui-port 8080"]
     depends_on:
@@ -84,7 +84,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
-      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/localhost/7077"]
+      test: ["CMD", "/bin/bash", "-c", "echo > /dev/tcp/spark-master/7077"]
       interval: 10s
       timeout: 5s
       retries: 12
