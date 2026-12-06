@@ -10,9 +10,13 @@ HDFS_DIR = "hdfs:///user/film-als/movielens"
 MODEL_PATH = "hdfs:///user/film-als/models/als-v1"
 
 # Chosen in notebooks 01-03 using validation NDCG@10.
+# FINAL_RANK = 20
+# FINAL_REG_PARAM = 0.05
+# FINAL_MAX_ITER = 20
 RANK = 20
 REG_PARAM = 0.05
 MAX_ITER = 20
+
 SEED = 42
 
 ratings_schema = StructType(
