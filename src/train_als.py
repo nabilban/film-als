@@ -1,6 +1,5 @@
-"""Train, evaluate, and save the MovieLens ALS model to HDFS."""
+"""Train the selected MovieLens 1M ALS model on all available ratings and save it to HDFS."""
 
-from pyspark.ml.evaluation import RegressionEvaluator
 from pyspark.ml.recommendation import ALS
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
@@ -9,6 +8,12 @@ from pyspark.sql.types import DoubleType, IntegerType, LongType, StructField, St
 
 HDFS_DIR = "hdfs:///user/film-als/movielens"
 MODEL_PATH = "hdfs:///user/film-als/models/als-v1"
+
+# Chosen in notebooks 01-03 using validation NDCG@10.
+RANK = 20
+REG_PARAM = 0.05
+MAX_ITER = 20
+SEED = 42
 
 ratings_schema = StructType(
     [
@@ -19,8 +24,9 @@ ratings_schema = StructType(
     ]
 )
 
+
 def main() -> None:
-    spark = SparkSession.builder.appName("MovieLens-ALS-Recommender").getOrCreate()
+    spark = SparkSession.builder.appName("MovieLens-ALS-Final-Training").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
 
     try:
@@ -35,34 +41,26 @@ def main() -> None:
             )
             .select("user_id", "movie_id", "rating")
         )
-        train, test = ratings.randomSplit([0.8, 0.2], seed=42)
-        print(f"Jumlah data latih: {train.count():,}")
-        print(f"Jumlah data uji: {test.count():,}")
-
-        als = ALS(
+        print(f"Jumlah rating untuk training final: {ratings.count():,}")
+        print(
+            "Parameter final ALS: "
+            f"rank={RANK}, regParam={REG_PARAM}, maxIter={MAX_ITER}, seed={SEED}"
+        )
+        print("Melatih model pada seluruh rating MovieLens 1M...")
+        model = ALS(
             userCol="user_id",
             itemCol="movie_id",
             ratingCol="rating",
-            rank=20,
-            maxIter=10,
-            regParam=0.1,
+            rank=RANK,
+            regParam=REG_PARAM,
+            maxIter=MAX_ITER,
             coldStartStrategy="drop",
             nonnegative=True,
-            seed=42,
-        )
-        print("Melatih model ALS satu kali...")
-        model = als.fit(train)
+            seed=SEED,
+        ).fit(ratings)
 
-        predictions = model.transform(test).dropna(subset=["prediction"])
-        evaluated_rows = predictions.count()
-        evaluator = RegressionEvaluator(
-            labelCol="rating", predictionCol="prediction", metricName="rmse"
-        )
-        rmse = evaluator.evaluate(predictions)
-        print(f"Baris uji yang dapat dievaluasi: {evaluated_rows:,}")
-        print(f"RMSE ALS (rank=20, maxIter=10, regParam=0.1): {rmse:.4f}")
         model.write().overwrite().save(MODEL_PATH)
-        print(f"Model berhasil disimpan ke HDFS: {MODEL_PATH}")
+        print(f"Model final berhasil disimpan ke HDFS: {MODEL_PATH}")
     finally:
         spark.stop()
 

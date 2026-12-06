@@ -1,6 +1,7 @@
 """Keep Spark and the saved ALS model loaded to serve recommendation requests."""
 
 import json
+import random
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -118,6 +119,10 @@ class RecommendationService:
             return None
 
         rows = self.recommendations.filter(col("user_id") == user_id).orderBy("position").collect()
+        return self._format_recommendations(rows)
+
+    @staticmethod
+    def _format_recommendations(rows):
         return [
             {
                 "movie_id": row["movie_id"],
@@ -126,6 +131,26 @@ class RecommendationService:
                 "als_score": round(float(row["als_score"]), 3),
             }
             for row in rows
+        ]
+
+    def recommend_for_random_users(self, count):
+        user_ids = random.sample(
+            sorted(self.known_user_ids), min(count, len(self.known_user_ids))
+        )
+        rows = (
+            self.recommendations.filter(col("user_id").isin(user_ids))
+            .orderBy("user_id", "position")
+            .collect()
+        )
+        by_user = {user_id: [] for user_id in user_ids}
+        for row in rows:
+            by_user[row["user_id"]].append(row)
+        return [
+            {
+                "user_id": user_id,
+                "recommendations": self._format_recommendations(by_user[user_id]),
+            }
+            for user_id in user_ids
         ]
 
 
@@ -143,8 +168,37 @@ class RecommendationHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         request = urlparse(self.path)
+        if request.path == "/recommendations/sample":
+            values = parse_qs(request.query).get("count", ["10"])
+            if len(values) != 1:
+                self._send_json(400, {"error": "Tambahkan satu parameter count"})
+                return
+            try:
+                count = int(values[0])
+            except ValueError:
+                self._send_json(400, {"error": "count harus berupa angka"})
+                return
+            if not 1 <= count <= 50:
+                self._send_json(400, {"error": "count harus antara 1 dan 50"})
+                return
+            try:
+                users = self.service.recommend_for_random_users(count)
+            except Exception as exc:
+                self._send_json(500, {"error": f"Gagal membuat rekomendasi: {exc}"})
+                return
+            self._send_json(200, {"count": len(users), "users": users})
+            return
+
         if request.path != "/recommendations":
-            self._send_json(404, {"error": "Gunakan /recommendations?user_id=ID"})
+            self._send_json(
+                404,
+                {
+                    "error": (
+                        "Gunakan /recommendations?user_id=ID atau "
+                        "/recommendations/sample?count=10"
+                    )
+                },
+            )
             return
 
         values = parse_qs(request.query).get("user_id", [])

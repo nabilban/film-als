@@ -15,7 +15,7 @@ x-hadoop: &hadoop
   restart: unless-stopped
 
 x-spark: &spark
-  image: film-als-spark:3.5.6
+  image: film-als-spark:4.3.0
   platform: linux/amd64
   user: "0:0"
   entrypoint: ["/bin/bash"]
@@ -116,7 +116,7 @@ services:
         exec /opt/spark/bin/spark-submit
         --master spark://spark-master:7077
         --conf spark.driver.host=recommendation-api
-        src/08_recommendation_api.py
+        src/recommendation_api.py
     depends_on:
       spark-master:
         condition: service_healthy

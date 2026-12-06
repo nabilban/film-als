@@ -1,4 +1,4 @@
-"""Measure ALS accuracy and runtime across nested MovieLens data sizes."""
+"""Measure ALS validation RMSE and runtime across nested data sizes."""
 
 from time import perf_counter
 
@@ -72,22 +72,35 @@ def main() -> None:
     ).fit(warmup_train)
     print("Warm-up selesai (tidak termasuk waktu eksperimen).")
 
-    print("\nALS scale experiment: rank=20, maxIter=10, regParam=0.1, split=80/20")
-    print("data | total baris | latih | uji | baris dievaluasi | RMSE | waktu (detik)")
-    print("-----|-------------|-------|-----|-----------------|------|--------------")
+    print(
+        "\nALS scale experiment: rank=20, maxIter=10, regParam=0.1, "
+        "train/validation/test=80/10/10"
+    )
+    print(
+        "data | total | train | validation | reserved test | evaluated | "
+        "validation RMSE | seconds"
+    )
+    print(
+        "-----|-------|-------|------------|---------------|-----------|"
+        "-----------------|--------"
+    )
 
     for percent in DATA_PERCENTAGES:
         sample = ratings.filter(col("_sample_bucket") < percent)
         train = sample.filter(col("_split_bucket") < 80).drop(
             "_sample_bucket", "_split_bucket"
         )
-        test = sample.filter(col("_split_bucket") >= 80).drop(
+        validation = sample.filter(
+            (col("_split_bucket") >= 80) & (col("_split_bucket") < 90)
+        ).drop("_sample_bucket", "_split_bucket")
+        test = sample.filter(col("_split_bucket") >= 90).drop(
             "_sample_bucket", "_split_bucket"
         )
 
         started = perf_counter()
         total_rows = sample.count()
         train_rows = train.count()
+        validation_rows = validation.count()
         test_rows = test.count()
 
         als = ALS(
@@ -102,16 +115,19 @@ def main() -> None:
             seed=42,
         )
         model = als.fit(train)
-        predictions = model.transform(test).dropna(subset=["prediction"]).cache()
+        predictions = model.transform(validation).dropna(subset=["prediction"]).cache()
         evaluated_rows = predictions.agg(count("*").alias("n")).first()["n"]
         rmse = evaluator.evaluate(predictions)
         predictions.unpersist()
         elapsed = perf_counter() - started
 
         print(
-            f"{percent:>3}% | {total_rows:>11,} | {train_rows:>5,} | "
-            f"{test_rows:>5,} | {evaluated_rows:>15,} | {rmse:.4f} | {elapsed:.2f}"
+            f"{percent:>3}% | {total_rows:>7,} | {train_rows:>5,} | "
+            f"{validation_rows:>10,} | {test_rows:>13,} | "
+            f"{evaluated_rows:>9,} | {rmse:>15.4f} | {elapsed:.2f}"
         )
+        model.userFactors.unpersist()
+        model.itemFactors.unpersist()
 
     spark.stop()
 

@@ -5,11 +5,26 @@ This project runs Hadoop HDFS and Apache Spark with Docker Compose. Spark trains
 ## Services
 
 - Hadoop 3.4.1: HDFS NameNode and DataNode
-- Apache Spark 3.5.6: standalone Master and Worker
+- Apache Spark 4.3.0: standalone Master and Worker (the same Spark version used by the local notebooks)
 - MovieLens 1M local files are mounted read-only at `/data` in the Hadoop containers
 - A recommendation API is published on `http://localhost:8090`
 
 Run the commands below from this project directory (`film-als/`) with Docker Desktop running.
+
+## Notebook experiments and final parameters
+
+Run the numbered notebooks locally, in order, before training the cluster model:
+
+1. `notebooks/01_eksperimen_rank_als_ml1m.ipynb`
+2. `notebooks/02_eksperimen_regparam_als_ml1m.ipynb`
+3. `notebooks/03_eksperimen_maxiter_als_ml1m.ipynb`
+4. `notebooks/04_evaluasi_final_als_ml1m.ipynb`
+
+The first three notebooks select parameters using validation NDCG@10. The fourth evaluates the selected configuration once on the reserved test split. They use a deterministic hash-based 80/10/10 split. The selected parameters are `rank=20`, `regParam=0.05`, and `maxIter=20`. On the local notebook run, the final test RMSE was `0.8488`; ALS achieved Precision@10 `0.0295`, Recall@10 `0.0332`, and NDCG@10 `0.0326`. The popularity reference achieved `0.0893`, `0.0923`, and `0.1202` on those ranking metrics, respectively, so ALS did not outperform that reference in this experiment. Treat these as notebook results, not cluster results. The local notebook environment uses PySpark 4.3.0 and Java 23.0.1, while the official Docker image uses Java 21; Spark's published supported Java versions are 17, 21, and 25. The notebook run succeeded, but use the cluster run as the authoritative deployment result. The deployment script below uses the selected fixed parameters and trains on all ratings.
+
+The older `notebooks/pilot_eksperimen_als_801010.ipynb` is kept as a pilot run; use notebooks 01–04 for the current workflow.
+
+The earlier cluster experiment scripts are preserved in `src/archive/`. Use the numbered notebooks for experiments and `src/train_als.py` only for final cluster training.
 
 ## Dataset
 
@@ -22,8 +37,13 @@ MovieLens data use terms described in `data/ml-1m/README`. Cite the MovieLens da
 ### 1. Start HDFS and Spark
 
 ```bash
-docker compose up -d namenode datanode spark-master spark-worker
+docker compose up -d namenode datanode
+docker compose up -d --build spark-master spark-worker
 ```
+
+The Spark image was changed from 3.5.6 to 4.3.0 to match the notebooks. The first build downloads the new Spark image; it may need additional Docker disk space. The existing HDFS volumes are preserved.
+
+If you already have the older 3.5.6 cluster, run the same build command above, then rerun the final training command in step 3 and recreate the API in step 4. This updates the Spark containers and replaces the saved model using the selected parameters.
 
 Wait until all four services show `healthy` or `running`:
 
@@ -47,22 +67,22 @@ Confirm the two files are present:
 docker compose exec namenode hdfs dfs -ls /user/film-als/movielens
 ```
 
-### 3. Train and save the ALS model once
+### 3. Train and save the final ALS model once
 
-This evaluates ALS and saves the fitted model at `hdfs:///user/film-als/models/als-v1`. The API needs this saved model before it can start.
+After the notebook experiments and final evaluation, this script uses the selected fixed parameters (`rank=20`, `regParam=0.05`, `maxIter=20`) and fits on all MovieLens 1M ratings. It saves the production model at `hdfs:///user/film-als/models/als-v1`. It does not repeat hyperparameter search or test evaluation in the cluster.
 
 ```bash
 docker compose exec spark-master /opt/spark/bin/spark-submit \
   --master spark://spark-master:7077 \
-  src/06_train_als.py
+  src/train_als.py
 ```
 
-The successful run ends with `Model berhasil disimpan ke HDFS`.
+The successful run ends with `Model final berhasil disimpan ke HDFS`.
 
 ### 4. Start the recommendation API
 
 ```bash
-docker compose up -d recommendation-api
+docker compose up -d --force-recreate recommendation-api
 ```
 
 The API loads the saved model and data, computes the top recommendations for all model users, and caches the results. This warm-up takes about a minute in the current single-worker setup. Follow startup progress:
@@ -89,6 +109,22 @@ You can also request the same endpoint from a terminal:
 curl "http://localhost:8090/recommendations?user_id=25"
 ```
 
+### Get recommendations for a random group of users
+
+The sample endpoint returns up to 10 random known users by default. You can request between 1 and 50 users:
+
+```text
+http://localhost:8090/recommendations/sample?count=10
+```
+
+Or from a terminal:
+
+```bash
+curl "http://localhost:8090/recommendations/sample?count=10"
+```
+
+The JSON response contains a `users` array; each entry has a `user_id` and that user's recommendations. Both API endpoints use the same startup cache and do not retrain ALS per request.
+
 ## Start it on later days
 
 Once the dataset and model are in HDFS, start the API and its required services with:
@@ -104,7 +140,7 @@ docker compose ps
 docker compose logs -f recommendation-api
 ```
 
-The HDFS data and saved model persist in Docker named volumes when containers stop. Re-running `06_train_als.py` trains again and replaces `als-v1`; restart `recommendation-api` afterward so it recomputes its recommendation cache.
+The HDFS data and saved model persist in Docker named volumes when containers stop. Re-running `train_als.py` trains again and replaces `als-v1`; then recreate `recommendation-api` with `docker compose up -d --force-recreate recommendation-api` so it loads the current model and recomputes its recommendation cache.
 
 ## Stop services
 

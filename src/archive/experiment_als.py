@@ -1,4 +1,4 @@
-"""Compare ALS ranks using the same reproducible train/test split."""
+"""Compare ALS ranks on validation data; reserve the test split for final evaluation."""
 
 from time import perf_counter
 
@@ -40,14 +40,22 @@ def main() -> None:
         )
         .select("user_id", "movie_id", "rating")
     )
-    train, test = ratings.randomSplit([0.8, 0.2], seed=SPLIT_SEED)
+    train, validation, test = [
+        part.cache()
+        for part in ratings.randomSplit([0.8, 0.1, 0.1], seed=SPLIT_SEED)
+    ]
+    print(
+        f"Train: {train.count():,} | validation: {validation.count():,} | "
+        f"test final (reserved): {test.count():,}"
+    )
 
     evaluator = RegressionEvaluator(
         labelCol="rating", predictionCol="prediction", metricName="rmse"
     )
 
     print(
-        "Eksperimen ALS: split 80/20 seed=42; "
+        "Eksperimen ALS: split train/validation/test=80/10/10 seed=42; "
+        "evaluasi rank pada validation; test tidak digunakan di skrip ini; "
         "maxIter=10; regParam=0.1; rank=5,10,20"
     )
     print("rank | RMSE   | waktu latih + evaluasi (detik)")
@@ -67,10 +75,16 @@ def main() -> None:
             seed=SPLIT_SEED,
         )
         model = als.fit(train)
-        predictions = model.transform(test).dropna(subset=["prediction"])
+        predictions = model.transform(validation).dropna(subset=["prediction"])
         rmse = evaluator.evaluate(predictions)
         elapsed = perf_counter() - started
         print(f"{rank:>4} | {rmse:.4f} | {elapsed:.2f}")
+        model.userFactors.unpersist()
+        model.itemFactors.unpersist()
+
+    train.unpersist()
+    validation.unpersist()
+    test.unpersist()
 
     spark.stop()
 
