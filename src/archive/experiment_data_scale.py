@@ -12,8 +12,8 @@ from pyspark.sql.types import DoubleType, IntegerType, LongType, StructField, St
 RATINGS_PATH = "hdfs:///user/film-als/movielens/ratings.dat"
 DATA_PERCENTAGES = (25, 50, 100)
 RANK = 20
-MAX_ITER = 10
-REG_PARAM = 0.1
+REG_PARAM = 0.05
+MAX_ITER = 20
 
 ratings_schema = StructType(
     [
@@ -73,7 +73,7 @@ def main() -> None:
     print("Warm-up selesai (tidak termasuk waktu eksperimen).")
 
     print(
-        "\nALS scale experiment: rank=20, maxIter=10, regParam=0.1, "
+        "\nALS scale experiment: rank=20, maxIter=20, regParam=0.05, "
         "train/validation/test=80/10/10"
     )
     print(
